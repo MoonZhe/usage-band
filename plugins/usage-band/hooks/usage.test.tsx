@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import { fitRow, fullAt, limitView, nextAlert, resetText } from './model'
+import { fitRow, fullAt, limitView, measureContext, nextAlert, resetText } from './model'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -55,18 +55,28 @@ test('a reset is told both ways', () => {
   expect(resetText({ percentUsed: 1, resetsAt: null }, NOW)).toBe(null)
 })
 
+test('context is measured against a compaction limit below the model window', () => {
+  const c = { tokens: 331_000, window: 1_000_000, percent: 33 }
+
+  expect(measureContext(c, 400_000)).toEqual({ tokens: 331_000, window: 400_000, modelWindow: 1_000_000, percent: 83 })
+  expect(measureContext({ ...c, tokens: 450_000 }, 400_000).percent).toBe(100)
+  for (const limit of [null, 0, 1_000_000, 2_000_000]) {
+    expect(measureContext(c, limit)).toEqual({ tokens: 331_000, window: 1_000_000, modelWindow: 1_000_000, percent: 33 })
+  }
+})
+
 type On = Parameters<TestBody>[1]
 
 function engine(on: On) {
   const held = new Map<string, { value: unknown; version: number }>()
-  const log = { notes: [] as string[], toasts: [] as string[], lines: [] as string[], cost: 1, rates: [limit(82, 2 * HOUR)], isHeard: true, held, clock: mock.clock(on, { now: NOW } as never) }
+  const log = { notes: [] as string[], toasts: [] as string[], lines: [] as string[], cost: 1, rates: [limit(82, 2 * HOUR)], compactAt: 1_000_000, isCompacting: true, isHeard: true, held, clock: mock.clock(on, { now: NOW } as never) }
 
   on('command.register', () => ({ value: { command: 'usage-band' } }) as never)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 'one' }) as never)
   on('env.get', () => ({ value: undefined }) as never)
   on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '' } }) as never)
-  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 120_000, window: 1_000_000, percent: 12 }, rateLimits: [], cost: { usd: log.cost } } }) as never)
+  on('session.usage', (_, e) => ({ value: { startedAt: 0, context: { tokens: 120_000, window: 1_000_000, percent: 12, ...((e as { breakdown?: string }).breakdown !== undefined && { breakdown: { rawMaxTokens: log.compactAt, isAutoCompactEnabled: log.isCompacting } }) }, rateLimits: [], cost: { usd: log.cost } } }) as never)
   on('session.measure', (_, e) => e as never)
   on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
   on('turn.complete', () => ({ text: '' }) as never)
@@ -172,4 +182,28 @@ test('one row at any ordinary width, and two only in a tiny window', async ($, o
     expect([drawn.includes(`"flexWrap":"${wrap}"`), drawn.includes('full ')]).toEqual([true, hasTime])
     await ui.unmount()
   }
+})
+
+test('the band shows how near compaction is, and follows a change after the next turn', async ($, on) => {
+  const log = engine(on)
+  const turn = () => $.turn.complete({ turnId: 'a', answer: 'done', reason: 'answer', durationMs: 1 } as never)
+  const drawn = async () => {
+    const ui = await $.ui.mount({ plugin: 'usage-band', component: 'AbovePrompt', surface: 'desktop', props: { hasSurvey: false } } as never)
+    const text = JSON.stringify(await ui.find({ key: 'context' } as never))
+
+    await ui.unmount()
+
+    return text
+  }
+
+  log.compactAt = 400_000
+  await $.session.start(START)
+  await turn()
+  expect([(await drawn()).includes('30%'), (await drawn()).includes('Compacts near 400k; the model holds 1M')]).toEqual([true, true])
+  // A reading between turns keeps to the limit.
+  await log.clock.advance(31_000)
+  expect((await drawn()).includes('30%')).toBe(true)
+  log.isCompacting = false
+  await turn()
+  expect([(await drawn()).includes('12%'), (await drawn()).includes('Compacts')]).toEqual([true, false])
 })

@@ -2,7 +2,8 @@ export type UsageLimit = { percentUsed: number; resetsAt: string | null }
 
 export type UsageLimits = { fiveHour: UsageLimit | null; sevenDay: UsageLimit | null }
 
-export type UsageContext = { tokens: number | null; window: number; percent: number | null }
+/** `window` is what the chat may grow to: the compaction limit, or the model's own (`modelWindow`) where that's smaller. */
+export type UsageContext = { tokens: number | null; window: number; modelWindow: number; percent: number | null }
 
 export type UsageTokens = {
   uncachedInput: number

@@ -44,6 +44,13 @@ export function fmtClock(ms: number, now: number): string {
 }
 
 /** The context fill as whole percent: the reading's own, else tokens / window. */
+/** The reading against the compaction limit, where one below the model's window is known. */
+export function measureContext(c: { tokens?: number; window: number; percent?: number }, limit: number | null) {
+  const tokens = c.tokens ?? null
+  if (limit === null || limit <= 0 || limit >= c.window) return { tokens, window: c.window, modelWindow: c.window, percent: c.percent ?? null }
+  return { tokens, window: limit, modelWindow: c.window, percent: tokens === null ? null : Math.min(100, Math.round((tokens / limit) * 100)) }
+}
+
 export function contextPercent(c: { tokens: number | null; window: number; percent: number | null }): number | null {
   if (c.percent != null) return c.percent
   if (c.tokens == null || c.window <= 0) return null

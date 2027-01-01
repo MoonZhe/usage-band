@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { UsageContext, UsageLimit, UsageLimits, UsageTokens } from '../types'
-import { contextPercent, fitRow, fmtCount, fmtPercent, fmtUsd, fmtWindow, level, limitView, nextAlert, resetText } from './model'
+import { contextPercent, fitRow, fmtCount, fmtPercent, fmtUsd, fmtWindow, level, limitView, measureContext, nextAlert, resetText } from './model'
 import type { Kind, Said } from './model'
 
 const limitsA = atom({ plugin: 'usage-band', key: 'limits' } as const, null)
@@ -30,14 +30,13 @@ function toLimits(list: readonly Rate[]): UsageLimits | null {
   return fiveHour || sevenDay ? { fiveHour, sevenDay } : null
 }
 
-function toContext(c: { tokens?: number; window: number; percent?: number }): UsageContext {
-  return { tokens: c.tokens ?? null, window: c.window, percent: c.percent ?? null }
-}
-
 // Module variables only cache work; everything drawn lives in $.state.
 let lastSig = ''
 let nodeBin: string | null = null
 let isCounting = false
+// Where this chat is compacted, in tokens, and the model window that was read
+// under. Null until read, or where compaction is off.
+let compaction: { window: number; limit: number | null } | null = null
 // The session's cost when the last prompt was sent.
 let turnStart: number | null = null
 
@@ -132,10 +131,24 @@ async function alertOn($: EngineInterface, now: number) {
   }
 }
 
-async function refreshUsage($: EngineInterface) {
+const toContext = (c: { tokens?: number; window: number; percent?: number }): UsageContext =>
+  measureContext(c, compaction?.window === c.window ? compaction.limit : null)
+
+// The limit may come from the settings, the account or the model's default, and only
+// the breakdown has it. That costs more than a plain reading, so it's asked for when a
+// chat starts, when a turn ends and when the model's window changes.
+async function readCompaction($: EngineInterface) {
+  const { context } = await $.session.usage({ breakdown: 'summary' })
+  const b = context.breakdown
+  if (b) compaction = { window: context.window, limit: b.isAutoCompactEnabled ? b.rawMaxTokens : null }
+}
+
+async function refreshUsage($: EngineInterface, isFull = false) {
+  if (isFull) await readCompaction($).catch(error => $.ui.log(`compaction limit: ${String(error)}`))
   const [u, now] = await Promise.all([$.session.usage(), $.clock.now()])
   await showLimits($, now)
   await alertOn($, now).catch(error => $.ui.log(`alerts: ${String(error)}`))
+  if (compaction !== null && compaction.window !== u.context.window) await readCompaction($).catch(error => $.ui.log(`compaction limit: ${String(error)}`))
   await putContext($, toContext(u.context))
   await putCost($, u.cost?.usd ?? null)
   // "time left" shows whole minutes, so the clock only needs minute steps
@@ -191,7 +204,7 @@ async function refreshTokens($: EngineInterface) {
 }
 
 async function refreshAll($: EngineInterface) {
-  await Promise.allSettled([refreshUsage($), refreshTokens($)])
+  await Promise.allSettled([refreshUsage($, true), refreshTokens($)])
 }
 
 // The width of a limit's bar and the space between parts, in text cells.
@@ -396,7 +409,10 @@ export const register: Register = on => {
           <Box key="context" flexDirection="row" flexShrink={0} alignItems="center" columnGap="xs">
             <Text size="footnote" dimColor>ctx</Text>
             <Text size="footnote" weight="semibold" tabular color={CONTEXT}>{fmtPercent(ctx)}</Text>
-            {card(`Context: ${fmtPercent(ctx)} full`, [`${fmtCount(context.tokens ?? 0)} of ${fmtWindow(context.window)} tokens`])}
+            {card(`Context: ${fmtPercent(ctx)} full`, [
+              `${fmtCount(context.tokens ?? 0)} of ${fmtWindow(context.window)} tokens`,
+              context.window < context.modelWindow && `Compacts near ${fmtWindow(context.window)}; the model holds ${fmtWindow(context.modelWindow)}`,
+            ])}
           </Box>
         )}
         {cost != null && (

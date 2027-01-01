@@ -9,7 +9,7 @@ A Claude Code mod that shows a usage band above the prompt.
 From left to right:
 
 - **5h / 7d**: percent of your 5-hour and 7-day limits used, and the time until each resets. The bar turns yellow at 70% and red at 90%.
-- **ctx**: how full the context window is
+- **ctx**: how full the context window is, measured against the size Claude Code compacts the chat at (your `autoCompactWindow`, say) where that is smaller than the model's own
 - **$**: session cost at API list price (not what a subscription bills), then what the last turn added
 - **↑ / ↓**: input and output tokens for the session, subagents included
 
