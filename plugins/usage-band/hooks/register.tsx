@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { UsageContext, UsageLimit, UsageLimits, UsageTokens } from '../types'
-import { contextPercent, fitRow, fmtCount, fmtPercent, fmtUsd, fmtWindow, level, limitView, measureContext, nextAlert, resetText } from './model'
+import { contextPercent, fitRow, fmtCount, fmtPercent, fmtUsd, fmtWindow, level, measureContext, nextAlert, resetLabel, resetText } from './model'
 import type { Kind, Said } from './model'
 
 const limitsA = atom({ plugin: 'usage-band', key: 'limits' } as const, null)
@@ -151,7 +151,7 @@ async function refreshUsage($: EngineInterface, isFull = false) {
   if (compaction !== null && compaction.window !== u.context.window) await readCompaction($).catch(error => $.ui.log(`compaction limit: ${String(error)}`))
   await putContext($, toContext(u.context))
   await putCost($, u.cost?.usd ?? null)
-  // "time left" shows whole minutes, so the clock only needs minute steps
+  // Times show whole minutes, so the clock only needs minute steps
   const minute = Math.floor(now / MINUTE) * MINUTE
   if ((await read($, nowA)) !== minute) await update($, nowA, () => minute)
 }
@@ -299,8 +299,8 @@ export const register: Register = on => {
     for (const [label, kind] of LIMITS) {
       const l = limits?.[kind]
       if (!l) continue
-      const v = limitView(kind, l, now)
-      parts.push(`${label} ${fmtPercent(v.percent)}${v.left ? ` (${v.left} left${v.full ? `, ${v.full} at this pace` : ''})` : ''}`)
+      const reset = resetLabel(l, now)
+      parts.push(`${label} ${fmtPercent(l.percentUsed)}${reset ? ` (${reset})` : ''}`)
     }
     if (tokens) {
       const p = tokens.isApprox ? '~' : ''
@@ -361,7 +361,7 @@ export const register: Register = on => {
       )
     const views = LIMITS.flatMap(([label, kind, title]) => {
       const l = limits?.[kind]
-      return l ? [{ label, title, v: limitView(kind, l, now), reset: resetText(l, now) }] : []
+      return l ? [{ label, title, percent: l.percentUsed, resets: resetLabel(l, now), reset: resetText(l, now) }] : []
     })
     const ctx = context?.tokens != null ? contextPercent(context) : null
     const approx = tokens?.isApprox ? '~' : ''
@@ -379,9 +379,9 @@ export const register: Register = on => {
       {
         tokens: tokens ? chars(`↑ ${sent}  ↓ ${received}`) + GAP : 0,
         turn: chars(turnText),
-        times: sum(views.map(({ v }) => chars(v.full ?? v.left ?? ''))),
+        times: sum(views.map(({ resets }) => chars(resets ?? ''))),
         bars: views.length * (BAR + 1),
-        rest: sum(views.map(({ v }) => chars(`5h ${fmtPercent(v.percent)}`) + GAP)) + (ctx === null ? 0 : chars(`ctx ${fmtPercent(ctx)}`) + GAP) + (cost == null ? 0 : chars(fmtUsd(cost))),
+        rest: sum(views.map(({ percent }) => chars(`5h ${fmtPercent(percent)}`) + GAP)) + (ctx === null ? 0 : chars(`ctx ${fmtPercent(ctx)}`) + GAP) + (cost == null ? 0 : chars(fmtUsd(cost))),
       },
       e.viewport?.columns ?? Infinity,
     )
@@ -389,19 +389,15 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="row" flexWrap={isTight ? 'wrap' : 'nowrap'} alignItems="center" columnGap={isTerminal ? GAP : 'md'}>
-        {views.map(({ label, title, v, reset }) => {
-          const tone = level(v.percent)
+        {views.map(({ label, title, percent, resets, reset }) => {
+          const tone = level(percent)
           return (
             <Box key={label} flexDirection="row" flexShrink={0} alignItems="center" columnGap="xs">
               <Text size="footnote" dimColor>{label}</Text>
-              {has('bars') && bar(v.percent)}
-              <Text size="footnote" weight="semibold" tabular color={FILL[tone]}>{fmtPercent(v.percent)}</Text>
-              {has('times') && v.full ? (
-                <Text size="footnote" tabular wrap="truncate" color="warning">{v.full}</Text>
-              ) : has('times') && v.left ? (
-                <Text size="footnote" tabular wrap="truncate" dimColor>{v.left}</Text>
-              ) : null}
-              {card(`${title}: ${fmtPercent(v.percent)} used`, [reset, v.full?.startsWith('full ') === true && `At this pace it's ${v.full.replace('full ', 'full around ')}`])}
+              {has('bars') && bar(percent)}
+              <Text size="footnote" weight="semibold" tabular color={FILL[tone]}>{fmtPercent(percent)}</Text>
+              {has('times') && resets !== null && <Text size="footnote" tabular wrap="truncate" dimColor>{resets}</Text>}
+              {card(`${title}: ${fmtPercent(percent)} used`, [reset])}
             </Box>
           )
         })}

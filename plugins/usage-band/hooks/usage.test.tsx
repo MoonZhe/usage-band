@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import { fitRow, fullAt, limitView, measureContext, nextAlert, resetText } from './model'
+import { fitRow, fullAt, measureContext, nextAlert, resetLabel, resetText } from './model'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -19,7 +19,7 @@ test('no forecast early on, at the limit, or without a reset time', () => {
   expect(fullAt('fiveHour', limit(30, 4.8 * HOUR), NOW)).toBe(null)
   expect(fullAt('fiveHour', limit(6, 2 * HOUR), NOW)).toBe(null)
   expect(fullAt('fiveHour', { percentUsed: 90, resetsAt: null }, NOW)).toBe(null)
-  expect(limitView('fiveHour', limit(100, HOUR), NOW).full).toBe('limit reached')
+  expect(fullAt('fiveHour', limit(100, HOUR), NOW)).toBe(null)
 })
 
 test('each mark is said once a window, and a jump says only the higher', () => {
@@ -53,6 +53,8 @@ test('a narrowing row drops the least needed first, and wraps only at the end', 
 test('a reset is told both ways', () => {
   expect(/^Resets in 2h 0m, at \S/.test(resetText(limit(40, 2 * HOUR), NOW) ?? '')).toBe(true)
   expect(resetText({ percentUsed: 1, resetsAt: null }, NOW)).toBe(null)
+  expect(/^resets \S*\d/.test(resetLabel(limit(90, 2 * HOUR), NOW) ?? '')).toBe(true)
+  expect([resetLabel(limit(90, -MINUTE), NOW), resetLabel({ percentUsed: 1, resetsAt: null }, NOW)]).toEqual(['resetting', null])
 })
 
 test('context is measured against a compaction limit below the model window', () => {
@@ -154,7 +156,7 @@ test('the band draws on every surface, with what the last turn cost', async ($, 
     const ui = await $.ui.mount({ plugin: 'usage-band', component: 'AbovePrompt', surface, props: { hasSurvey: false } } as never)
     const drawn = JSON.stringify(await ui.find({ key: 'cost' } as never)) + JSON.stringify(await ui.find({ key: '5h' } as never))
 
-    for (const part of ['$1.42', '$0.42', '90%', 'full ']) {
+    for (const part of ['$1.42', '$0.42', '90%', 'resets ']) {
       expect(drawn.includes(part)).toBe(true)
     }
     // The reset time is a hover away even while the forecast has its place.
@@ -179,7 +181,7 @@ test('one row at any ordinary width, and two only in a tiny window', async ($, o
     const ui = await $.ui.mount({ plugin: 'usage-band', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false }, viewport: { columns, rows: 30 } } as never)
     const drawn = JSON.stringify(await ui.find({ type: 'Box' } as never))
 
-    expect([drawn.includes(`"flexWrap":"${wrap}"`), drawn.includes('full ')]).toEqual([true, hasTime])
+    expect([drawn.includes(`"flexWrap":"${wrap}"`), drawn.includes('resets ')]).toEqual([true, hasTime])
     await ui.unmount()
   }
 })

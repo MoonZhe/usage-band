@@ -39,11 +39,11 @@ export function fmtClock(ms: number, now: number): string {
   const hour = d.getHours()
   const half = hour < 12 ? 'am' : 'pm'
   const minutes = String(d.getMinutes()).padStart(2, '0')
-  if (d.toDateString() === new Date(now).toDateString()) return `${hour % 12 || 12}:${minutes}${half}`
+  // Within a day the time alone is clear, past midnight too.
+  if (Math.abs(ms - now) < 20 * HOUR) return `${hour % 12 || 12}:${minutes}${half}`
   return `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} ${hour % 12 || 12}${half}`
 }
 
-/** The context fill as whole percent: the reading's own, else tokens / window. */
 /** The reading against the compaction limit, where one below the model's window is known. */
 export function measureContext(c: { tokens?: number; window: number; percent?: number }, limit: number | null) {
   const tokens = c.tokens ?? null
@@ -51,6 +51,7 @@ export function measureContext(c: { tokens?: number; window: number; percent?: n
   return { tokens, window: limit, modelWindow: c.window, percent: tokens === null ? null : Math.min(100, Math.round((tokens / limit) * 100)) }
 }
 
+/** The context fill as whole percent: the reading's own, else tokens / window. */
 export function contextPercent(c: { tokens: number | null; window: number; percent: number | null }): number | null {
   if (c.percent != null) return c.percent
   if (c.tokens == null || c.window <= 0) return null
@@ -78,16 +79,10 @@ export function fullAt(kind: Kind, l: Limit, now: number): number | null {
   return at < reset - 5 * MINUTE ? Math.max(at, now) : null
 }
 
-export type LimitView = { percent: number; left: string | null; full: string | null }
-
-export function limitView(kind: Kind, l: Limit, now: number): LimitView {
+/** When a window resets, for the row: "resets 5:20pm". Null where that isn't known. */
+export function resetLabel(l: Limit, now: number): string | null {
   const reset = resetOf(l)
-  const at = fullAt(kind, l, now)
-  return {
-    percent: l.percentUsed,
-    left: reset === null ? null : fmtLeft(reset - now),
-    full: l.percentUsed >= 100 ? 'limit reached' : at === null ? null : `full ${fmtClock(at, now)}`,
-  }
+  return reset === null ? null : reset <= now ? 'resetting' : `resets ${fmtClock(reset, now)}`
 }
 
 /** When a window resets, in words: "Resets in 2h 40m, at 5:20pm". Null where that isn't known. */
