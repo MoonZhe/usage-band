@@ -83,6 +83,30 @@ export function limitView(kind: Kind, l: Limit, now: number): LimitView {
   }
 }
 
+/** When a window resets, in words: "Resets in 2h 40m, at 5:20pm". Null where that isn't known. */
+export function resetText(l: Limit, now: number): string | null {
+  const reset = resetOf(l)
+  return reset === null ? null : reset <= now ? 'Resetting now' : `Resets in ${fmtLeft(reset - now)}, at ${fmtClock(reset, now)}`
+}
+
+// ---- one row ----
+
+/** What the band leaves out as it narrows, first to last; the hover cards still hold it. */
+const DROPS = ['tokens', 'turn', 'times', 'bars'] as const
+export type Part = (typeof DROPS)[number]
+
+/** The parts to leave out for the rest to fit `room`; `isTight` where even that is too wide for one row. */
+export function fitRow(widths: Record<Part, number> & { rest: number }, room: number): { dropped: readonly Part[]; isTight: boolean } {
+  let total = widths.rest + DROPS.reduce((sum, part) => sum + widths[part], 0)
+  const dropped: Part[] = []
+  for (const part of DROPS) {
+    if (total <= room) break
+    total -= widths[part]
+    dropped.push(part)
+  }
+  return { dropped, isTight: total > room }
+}
+
 // ---- alerts ----
 
 /** What was last said about one window: its reset time, and the highest mark passed. */

@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { UsageContext, UsageLimit, UsageLimits, UsageTokens } from '../types'
-import { contextPercent, fmtCount, fmtPercent, fmtUsd, fmtWindow, level, limitView, nextAlert } from './model'
+import { contextPercent, fitRow, fmtCount, fmtPercent, fmtUsd, fmtWindow, level, limitView, nextAlert, resetText } from './model'
 import type { Kind, Said } from './model'
 
 const limitsA = atom({ plugin: 'usage-band', key: 'limits' } as const, null)
@@ -194,9 +194,13 @@ async function refreshAll($: EngineInterface) {
   await Promise.allSettled([refreshUsage($), refreshTokens($)])
 }
 
+// The width of a limit's bar and the space between parts, in text cells.
+const BAR = 6
+const GAP = 2
+
 const LIMITS = [
-  ['5h', 'fiveHour'],
-  ['7d', 'sevenDay'],
+  ['5h', 'fiveHour', '5-hour limit'],
+  ['7d', 'sevenDay', '7-day limit'],
 ] as const
 
 export const register: Register = on => {
@@ -322,51 +326,89 @@ export const register: Register = on => {
       const width = `${Math.round(Math.min(100, Math.max(percent > 0 ? 4 : 0, percent)))}%`
       const height = isTerminal ? 1 : 0.3
       return (
-        <Box width={isTerminal ? 10 : 8} height={height} backgroundColor={isTerminal ? 'userMessageBackground' : 'promptBorder'}>
+        <Box width={BAR} flexShrink={0} height={height} backgroundColor={isTerminal ? 'userMessageBackground' : 'promptBorder'}>
           <Box width={width} height={height} backgroundColor={FILL[level(percent)]} />
         </Box>
       )
     }
+    // Drawn over the app while the pointer is on its part of the band. Elsewhere
+    // the band would clip it, and /usage-band prints the same.
+    const card = (title: string, lines: (string | null | false)[]) =>
+      e.surface === 'desktop' && (
+        <Box position="absolute" display="none" hover={{ display: 'flex' }} flexDirection="column" gap="xs">
+          <Text weight="semibold">{title}</Text>
+          {lines.filter(line => typeof line === 'string').map(line => (
+            <Text tabular dimColor>{line}</Text>
+          ))}
+        </Box>
+      )
+    const views = LIMITS.flatMap(([label, kind, title]) => {
+      const l = limits?.[kind]
+      return l ? [{ label, title, v: limitView(kind, l, now), reset: resetText(l, now) }] : []
+    })
     const ctx = context?.tokens != null ? contextPercent(context) : null
     const approx = tokens?.isApprox ? '~' : ''
+    const sent = tokens ? `${approx}${fmtCount(tokens.uncachedInput + tokens.cacheWrite)}` : ''
+    const received = tokens ? `${approx}${fmtCount(tokens.output)}` : ''
+    const turnText = cost != null && turn !== null && turn >= 0.005 ? `+${fmtUsd(turn)}` : ''
+
+    // Everything stays on one row: what doesn't fit goes, least needed first, and
+    // only a really small window wraps. Small proportional text takes about 0.8 of
+    // a cell a letter.
+    const scale = isTerminal ? 1 : 0.8
+    const chars = (text: string) => (text === '' ? 0 : text.length + 1) * scale
+    const sum = (list: number[]) => list.reduce((x, y) => x + y, 0)
+    const { dropped, isTight } = fitRow(
+      {
+        tokens: tokens ? chars(`↑ ${sent}  ↓ ${received}`) + GAP : 0,
+        turn: chars(turnText),
+        times: sum(views.map(({ v }) => chars(v.full ?? v.left ?? ''))),
+        bars: views.length * (BAR + 1),
+        rest: sum(views.map(({ v }) => chars(`5h ${fmtPercent(v.percent)}`) + GAP)) + (ctx === null ? 0 : chars(`ctx ${fmtPercent(ctx)}`) + GAP) + (cost == null ? 0 : chars(fmtUsd(cost))),
+      },
+      e.viewport?.columns ?? Infinity,
+    )
+    const has = (part: (typeof dropped)[number]) => !dropped.includes(part)
 
     return (
-      <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap="lg" rowGap="xs">
-        {LIMITS.map(([label, kind]) => {
-          const l = limits?.[kind]
-          if (!l) return null
-          const v = limitView(kind, l, now)
+      <Box flexDirection="row" flexWrap={isTight ? 'wrap' : 'nowrap'} alignItems="center" columnGap={isTerminal ? GAP : 'md'}>
+        {views.map(({ label, title, v, reset }) => {
           const tone = level(v.percent)
           return (
-            <Box key={label} flexDirection="row" alignItems="center" columnGap="xs">
+            <Box key={label} flexDirection="row" flexShrink={0} alignItems="center" columnGap="xs">
               <Text size="footnote" dimColor>{label}</Text>
-              {bar(v.percent)}
+              {has('bars') && bar(v.percent)}
               <Text size="footnote" weight="semibold" tabular color={tone === 'ok' ? 'text' : FILL[tone]}>{fmtPercent(v.percent)}</Text>
-              {v.full ? (
-                <Text size="footnote" tabular color="warning">{v.full}</Text>
-              ) : v.left ? (
-                <Text size="footnote" tabular dimColor>{v.left}</Text>
+              {has('times') && v.full ? (
+                <Text size="footnote" tabular wrap="truncate" color="warning">{v.full}</Text>
+              ) : has('times') && v.left ? (
+                <Text size="footnote" tabular wrap="truncate" dimColor>{v.left}</Text>
               ) : null}
+              {card(`${title}: ${fmtPercent(v.percent)} used`, [reset, v.full?.startsWith('full ') === true && `At this pace it's ${v.full.replace('full ', 'full around ')}`])}
             </Box>
           )
         })}
         {ctx !== null && context && (
-          <Box key="context" flexDirection="row" alignItems="center" columnGap="xs">
-            <Text size="footnote" dimColor>context</Text>
+          <Box key="context" flexDirection="row" flexShrink={0} alignItems="center" columnGap="xs">
+            <Text size="footnote" dimColor>ctx</Text>
             <Text size="footnote" weight="semibold" tabular>{fmtPercent(ctx)}</Text>
-            <Text size="footnote" tabular dimColor>of {fmtWindow(context.window)}</Text>
+            {card(`Context: ${fmtPercent(ctx)} full`, [`${fmtCount(context.tokens ?? 0)} of ${fmtWindow(context.window)} tokens`])}
           </Box>
         )}
         {cost != null && (
-          <Box key="cost" flexDirection="row" alignItems="center" columnGap="xs">
+          <Box key="cost" flexDirection="row" flexShrink={0} alignItems="center" columnGap="xs">
             <Text size="footnote" weight="semibold" tabular>{fmtUsd(cost)}</Text>
-            {turn !== null && turn >= 0.005 && <Text size="footnote" tabular dimColor>+{fmtUsd(turn)}</Text>}
+            {has('turn') && turnText !== '' && <Text size="footnote" tabular dimColor>{turnText}</Text>}
+            {card(`This chat: ${fmtUsd(cost)}`, [turn !== null && turn >= 0.005 && `The last turn: ${fmtUsd(turn)}`, 'At API prices, not what a plan bills'])}
           </Box>
         )}
-        {tokens && (
-          <Text key="tokens" size="footnote" tabular dimColor>
-            ↑ {approx}{fmtCount(tokens.uncachedInput + tokens.cacheWrite)}  ↓ {approx}{fmtCount(tokens.output)}
-          </Text>
+        {tokens && has('tokens') && (
+          <Box key="tokens" flexDirection="row" flexShrink={1} minWidth={0}>
+            <Text size="footnote" tabular wrap="truncate" dimColor>
+              ↑ {sent}  ↓ {received}
+            </Text>
+            {card('Tokens in this chat', [`In: ${sent}`, `Read from cache: ${approx}${fmtCount(tokens.cacheRead)}`, `Out: ${received}`])}
+          </Box>
         )}
       </Box>
     )

@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import { fullAt, limitView, nextAlert } from './model'
+import { fitRow, fullAt, limitView, nextAlert, resetText } from './model'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -39,6 +39,20 @@ test('a reset is said only after a warning, and not long after the fact', () => 
   expect(nextAlert('fiveHour', { reset: NOW - 2 * MINUTE, mark: 80 }, null, NOW)?.text).toBe('Your 5-hour limit has reset.')
   expect(nextAlert('fiveHour', { reset: NOW - 2 * MINUTE, mark: 0 }, null, NOW)).toBe(null)
   expect(nextAlert('fiveHour', { reset: NOW - 9 * HOUR, mark: 95 }, null, NOW)).toEqual({ said: { reset: NOW - 9 * HOUR, mark: 0 }, text: null })
+})
+
+test('a narrowing row drops the least needed first, and wraps only at the end', () => {
+  const widths = { tokens: 15, turn: 6, times: 15, bars: 14, rest: 30 }
+
+  expect(fitRow(widths, 80)).toEqual({ dropped: [], isTight: false })
+  expect(fitRow(widths, 79)).toEqual({ dropped: ['tokens'], isTight: false })
+  expect(fitRow(widths, 50)).toEqual({ dropped: ['tokens', 'turn', 'times'], isTight: false })
+  expect(fitRow(widths, 29)).toEqual({ dropped: ['tokens', 'turn', 'times', 'bars'], isTight: true })
+})
+
+test('a reset is told both ways', () => {
+  expect(/^Resets in 2h 0m, at \S/.test(resetText(limit(40, 2 * HOUR), NOW) ?? '')).toBe(true)
+  expect(resetText({ percentUsed: 1, resetsAt: null }, NOW)).toBe(null)
 })
 
 type On = Parameters<TestBody>[1]
@@ -133,11 +147,26 @@ test('the band draws on every surface, with what the last turn cost', async ($, 
     for (const part of ['$1.42', '$0.42', '90%', 'full ']) {
       expect(drawn.includes(part)).toBe(true)
     }
+    // The reset time is a hover away even while the forecast has its place.
+    expect(drawn.includes('Resets in 2h 0m, at ')).toBe(surface === 'desktop')
     await measure($, 40, 1.42)
     // The accent, which a look changes; the brand color, which it can't.
     const calm = JSON.stringify(await ui.find({ key: '5h' } as never))
     expect([calm.includes('"suggestion"'), calm.includes('"claude"')]).toEqual([true, false])
     await measure($, 90, 1.42)
+    await ui.unmount()
+  }
+})
+
+test('one row at any ordinary width, and two only in a tiny window', async ($, on) => {
+  engine(on)
+  await $.session.start(START)
+  await measure($, 90)
+  for (const [columns, wrap, hasTime] of [[120, 'nowrap', true], [60, 'nowrap', true], [28, 'nowrap', false], [12, 'wrap', false]] as const) {
+    const ui = await $.ui.mount({ plugin: 'usage-band', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false }, viewport: { columns, rows: 30 } } as never)
+    const drawn = JSON.stringify(await ui.find({ type: 'Box' } as never))
+
+    expect([drawn.includes(`"flexWrap":"${wrap}"`), drawn.includes('full ')]).toEqual([true, hasTime])
     await ui.unmount()
   }
 })

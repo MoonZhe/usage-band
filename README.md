@@ -9,9 +9,13 @@ A Claude Code mod that shows a usage band above the prompt.
 From left to right:
 
 - **5h / 7d**: percent of your 5-hour and 7-day limits used, and the time until each resets. The bar turns yellow at 70% and red at 90%.
-- **Context**: how full the context window is, and its size
+- **ctx**: how full the context window is
 - **$**: session cost at API list price (not what a subscription bills), then what the last turn added
 - **↑ / ↓**: input and output tokens for the session, subagents included
+
+**Hover.** In the desktop app, point at a part for the rest: when a limit resets, how many tokens are in context, what was read from cache.
+
+**One row.** As the window narrows, the band leaves out the tokens, then the last turn, the times and the bars. Only a tiny window gets a second row.
 
 **Forecast.** When your average pace since the window began would use up a limit before it resets, the time left gives way to when it runs out, such as `full 3:40pm`.
 
