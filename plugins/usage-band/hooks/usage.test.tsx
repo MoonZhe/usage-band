@@ -1,0 +1,143 @@
+import { expect, mock, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
+
+import { fullAt, limitView, nextAlert } from './model'
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const NOW = Date.parse('2027-01-04T12:00:00Z')
+const limit = (percentUsed: number, leftMs: number) => ({ percentUsed, resetsAt: new Date(NOW + leftMs).toISOString() })
+
+test('a limit that runs out before its reset has a time for it', () => {
+  // Three of five hours gone at 90%: 30% an hour, so 20 minutes are left.
+  expect(fullAt('fiveHour', limit(90, 2 * HOUR), NOW)).toBe(NOW + 20 * MINUTE)
+  // 40% in three hours lasts.
+  expect(fullAt('fiveHour', limit(40, 2 * HOUR), NOW)).toBe(null)
+})
+
+test('no forecast early on, at the limit, or without a reset time', () => {
+  expect(fullAt('fiveHour', limit(30, 4.8 * HOUR), NOW)).toBe(null)
+  expect(fullAt('fiveHour', limit(6, 2 * HOUR), NOW)).toBe(null)
+  expect(fullAt('fiveHour', { percentUsed: 90, resetsAt: null }, NOW)).toBe(null)
+  expect(limitView('fiveHour', limit(100, HOUR), NOW).full).toBe('limit reached')
+})
+
+test('each mark is said once a window, and a jump says only the higher', () => {
+  const first = nextAlert('fiveHour', null, limit(82, HOUR), NOW)
+  const said = first?.said ?? null
+
+  expect(first?.text?.startsWith('82% of your 5-hour limit')).toBe(true)
+  expect(nextAlert('fiveHour', said, limit(90, HOUR + 40_000), NOW)).toBe(null)
+  expect(nextAlert('fiveHour', said, limit(96, HOUR), NOW)?.said.mark).toBe(95)
+  expect(nextAlert('fiveHour', null, limit(96, HOUR), NOW)?.said.mark).toBe(95)
+  expect(nextAlert('fiveHour', null, limit(79, HOUR), NOW)).toBe(null)
+  // A new window starts over.
+  expect(nextAlert('fiveHour', said, limit(81, 5 * HOUR), NOW)?.said.mark).toBe(80)
+})
+
+test('a reset is said only after a warning, and not long after the fact', () => {
+  expect(nextAlert('fiveHour', { reset: NOW - 2 * MINUTE, mark: 80 }, null, NOW)?.text).toBe('Your 5-hour limit has reset.')
+  expect(nextAlert('fiveHour', { reset: NOW - 2 * MINUTE, mark: 0 }, null, NOW)).toBe(null)
+  expect(nextAlert('fiveHour', { reset: NOW - 9 * HOUR, mark: 95 }, null, NOW)).toEqual({ said: { reset: NOW - 9 * HOUR, mark: 0 }, text: null })
+})
+
+type On = Parameters<TestBody>[1]
+
+function engine(on: On) {
+  const held = new Map<string, { value: unknown; version: number }>()
+  const log = { notes: [] as string[], toasts: [] as string[], lines: [] as string[], cost: 1, rates: [limit(82, 2 * HOUR)], isHeard: true, held, clock: mock.clock(on, { now: NOW } as never) }
+
+  on('command.register', () => ({ value: { command: 'usage-band' } }) as never)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 'one' }) as never)
+  on('env.get', () => ({ value: undefined }) as never)
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '' } }) as never)
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 120_000, window: 1_000_000, percent: 12 }, rateLimits: [], cost: { usd: log.cost } } }) as never)
+  on('session.measure', (_, e) => e as never)
+  on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
+  on('turn.complete', () => ({ text: '' }) as never)
+  on('store.get', (_, e) => {
+    const at = held.get(e.key) ?? { value: undefined, version: 0 }
+
+    return ((e as { isVersioned?: boolean }).isVersioned ? at : { value: at.value }) as never
+  })
+  on('store.set', (_, e) => {
+    const version = held.get(e.key)?.version ?? 0
+    const { ifVersion } = e as { ifVersion?: number }
+
+    if (ifVersion !== undefined && ifVersion !== version) return { value: { isSet: false, version } } as never
+    held.set(e.key, { value: e.value, version: version + 1 })
+
+    return { value: { isSet: true, version: version + 1 } } as never
+  })
+  on('ui.notify', (_, e) => {
+    log.notes.push(e.text)
+
+    return { value: log.isHeard ? { isSent: true, channel: 'client' } : { isSent: false, reason: 'disabled' } } as never
+  })
+  on('ui.log', (_, e) => {
+    log.lines.push(JSON.stringify(e))
+
+    return { value: undefined } as never
+  })
+  on('ui.toast', (_, e) => {
+    log.toasts.push(e.text)
+
+    return { value: undefined } as never
+  })
+
+  return log
+}
+
+const START = { cwd: '/', surface: 'desktop', isInteractive: true } as const
+const measure = ($: Parameters<TestBody>[0], percentUsed: number, usd = 1) =>
+  $.session.measure({ context: { tokens: 120_000, window: 1_000_000, percent: 12 }, rateLimits: [{ kind: 'five_hour', ...limit(percentUsed, 2 * HOUR) }], cost: { usd }, changed: ['rateLimits'] } as never)
+
+test('one alert reaches the person, as a toast where notifications are off', async ($, on) => {
+  const log = engine(on)
+
+  await $.session.start(START)
+  await measure($, 82)
+  await measure($, 84)
+  expect(log.lines).toEqual([])
+  expect(log.notes.length).toBe(1)
+  log.isHeard = false
+  await measure($, 96)
+  expect([log.notes.length, log.toasts.length]).toEqual([2, 1])
+  expect(log.lines).toEqual([])
+})
+
+test('alerts another chat has claimed, or that are off, stay quiet', async ($, on) => {
+  const log = engine(on)
+
+  await $.session.start(START)
+  log.held.set('said:fiveHour', { value: { reset: NOW + 2 * HOUR, mark: 80 }, version: 4 })
+  await measure($, 83)
+  await $.command.run({ command: 'usage-band', args: 'alerts off' } as never)
+  await measure($, 97)
+  expect([log.lines, log.notes, log.toasts]).toEqual([[], [], []])
+})
+
+test('the band draws on every surface, with what the last turn cost', async ($, on) => {
+  const log = engine(on)
+
+  await $.session.start(START)
+  await measure($, 90)
+  await $.turn.start({ text: 'go', turnId: 'a' } as never)
+  log.cost = 1.42
+  await $.turn.complete({ turnId: 'a', answer: 'done', reason: 'answer', durationMs: 1 } as never)
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ plugin: 'usage-band', component: 'AbovePrompt', surface, props: { hasSurvey: false } } as never)
+    const drawn = JSON.stringify(await ui.find({ key: 'cost' } as never)) + JSON.stringify(await ui.find({ key: '5h' } as never))
+
+    for (const part of ['$1.42', '$0.42', '90%', 'full ']) {
+      expect(drawn.includes(part)).toBe(true)
+    }
+    await measure($, 40, 1.42)
+    // The accent, which a look changes; the brand color, which it can't.
+    const calm = JSON.stringify(await ui.find({ key: '5h' } as never))
+    expect([calm.includes('"suggestion"'), calm.includes('"claude"')]).toEqual([true, false])
+    await measure($, 90, 1.42)
+    await ui.unmount()
+  }
+})

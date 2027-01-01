@@ -20,6 +20,8 @@ declare module 'claude-code' {
       limits: UsageLimits | null
       context: UsageContext | null
       costUsd: number | null
+      /** What the session's cost has grown by since the last prompt. */
+      turnUsd: number | null
       tokens: UsageTokens | null
       fallback: UsageTokens | null
       isHidden: boolean

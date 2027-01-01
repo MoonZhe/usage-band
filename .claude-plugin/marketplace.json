@@ -6,8 +6,8 @@
     {
       "name": "usage-band",
       "source": "./plugins/usage-band",
-      "description": "Usage band above the prompt: 5h/7d limits, token totals and session cost",
-      "version": "0.2.3"
+      "description": "Usage band above the prompt: 5h/7d limits with a forecast and alerts, context, tokens, session and last-turn cost",
+      "version": "0.4.0"
     }
   ]
 }

@@ -4,20 +4,30 @@ A Claude Code mod that shows a usage band above the prompt.
 
 ![usage-band preview](docs/preview.svg)
 
-*Rendered from the mod's own drawing code with sample numbers. It follows your light or dark theme.*
+*An illustration with sample numbers, in the default light and dark colors.*
 
 From left to right:
 
-- **5h / 7d**: percent of your 5-hour and 7-day limits used, and time until each resets. The bar turns yellow then red as it fills; the tick marks how far through the window you are, so a bar ahead of its tick means you're burning faster than the window allows.
+- **5h / 7d**: percent of your 5-hour and 7-day limits used, and the time until each resets. The bar turns yellow at 70% and red at 90%.
+- **Context**: how full the context window is, and its size
+- **$**: session cost at API list price (not what a subscription bills), then what the last turn added
 - **↑ / ↓**: input and output tokens for the session, subagents included
-- **Context**: tokens in the context window, out of its size
-- **$**: session cost at API list price (not what a subscription bills)
 
-Hover a pill in the desktop app for details. In the terminal the band is drawn as colored text instead of pills. `/usage-band hide` and `/usage-band show` toggle it; `/usage-band` alone prints the readings.
+**Forecast.** When your average pace since the window began would use up a limit before it resets, the time left gives way to when it runs out, such as `full 3:40pm`.
+
+**Alerts.** You get one notification across all your sessions at 80% and at 95% of a limit, and one when it resets after that.
+
+**Colors.** They all come from your theme, so the band matches a theme mod if you use one, and Claude Code's own colors if you don't.
+
+| Command | What it does |
+|---|---|
+| `/usage-band` | Print the readings in full |
+| `/usage-band hide`, `/usage-band show` | Toggle the band |
+| `/usage-band alerts off`, `/usage-band alerts on` | Stop the alerts, or bring them back |
 
 ## Install
 
-Requires Claude Code **2.1.286 or newer** (check with `claude --version`, update with `claude update`) and Node.js on your PATH (used to total tokens from the session transcript).
+Tested on Claude Code **2.1.358**; use that or newer (check with `claude --version`, update with `claude update`) and Node.js on your PATH (used to total tokens from the session transcript).
 
 ```bash
 claude plugin marketplace add MoonZhe/usage-band
@@ -43,6 +53,13 @@ claude plugin uninstall usage-band@usage-band
 
 - Rate limits only arrive with API responses, so each session writes its latest reading to `~/.claude/usage-band/limits.json` and every session shows the newest one. An idle or resumed session stays current that way.
 - Nothing leaves your machine: the mod only reads your own session data and that local file.
+
+## Development
+
+```bash
+claude plugin validate plugins/usage-band
+claude plugin test plugins/usage-band
+```
 
 ## Credits
 

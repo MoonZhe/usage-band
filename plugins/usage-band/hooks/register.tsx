@@ -2,23 +2,13 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { UsageContext, UsageLimit, UsageLimits, UsageTokens } from '../types'
-import {
-  buildGroups,
-  contextPercent,
-  fmtCount,
-  fmtPercent,
-  fmtUsd,
-  fmtWindow,
-  level,
-  limitView,
-  pillSvg,
-  pillWidth,
-  type BandInput,
-} from './pills'
+import { contextPercent, fmtCount, fmtPercent, fmtUsd, fmtWindow, level, limitView, nextAlert } from './model'
+import type { Kind, Said } from './model'
 
 const limitsA = atom({ plugin: 'usage-band', key: 'limits' } as const, null)
 const contextA = atom({ plugin: 'usage-band', key: 'context' } as const, null)
 const costA = atom({ plugin: 'usage-band', key: 'costUsd' } as const, null)
+const turnA = atom({ plugin: 'usage-band', key: 'turnUsd' } as const, null)
 const tokensA = atom({ plugin: 'usage-band', key: 'tokens' } as const, null)
 const fallbackA = atom({ plugin: 'usage-band', key: 'fallback' } as const, null)
 const hiddenA = atom({ plugin: 'usage-band', key: 'isHidden' } as const, false)
@@ -48,11 +38,12 @@ function toContext(c: { tokens?: number; window: number; percent?: number }): Us
 let lastSig = ''
 let nodeBin: string | null = null
 let isCounting = false
+// The session's cost when the last prompt was sent.
+let turnStart: number | null = null
 
 const MINUTE = 60_000
 
-// Every write redraws the band, and an interactive Svg whose source changes
-// reloads its frame (a visible flash), so callers skip writes that change nothing.
+// Every write redraws the band, so callers skip writes that change nothing.
 // (read/update stay at the call sites: the validator wants literal atoms there.)
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
@@ -66,6 +57,9 @@ async function putContext($: EngineInterface, v: UsageContext) {
 
 async function putCost($: EngineInterface, v: number | null) {
   if (!same(await read($, costA), v)) await update($, costA, () => v)
+  if (v === null || turnStart === null) return
+  const grown = Math.max(0, v - turnStart)
+  if (!same(await read($, turnA), grown)) await update($, turnA, () => grown)
 }
 
 async function putTokens($: EngineInterface, v: UsageTokens | null) {
@@ -119,9 +113,29 @@ async function showLimits($: EngineInterface, now: number) {
   await putLimits($, l ? { fiveHour: expire(l.fiveHour, now), sevenDay: expire(l.sevenDay, now) } : null)
 }
 
+// Each window's alerts are said once, by whichever open chat gets to it first:
+// they all see the same reading, and only one of them can claim it in the store.
+const ALERTS_OFF = 'alertsOff'
+
+async function alertOn($: EngineInterface, now: number) {
+  if ((await $.store.get(ALERTS_OFF)) === true) return
+  const limits = await read($, limitsA)
+  for (const kind of ['fiveHour', 'sevenDay'] as const satisfies readonly Kind[]) {
+    const key = `said:${kind}`
+    const held = await $.store.get(key, { isVersioned: true })
+    const next = nextAlert(kind, (held.value as Said | undefined) ?? null, limits?.[kind] ?? null, now)
+    if (!next) continue
+    const { isSet } = await $.store.set(key, next.said, { ifVersion: held.version })
+    if (!isSet || next.text === null) continue
+    const sent = await $.ui.notify(next.text, { title: 'Claude usage', key }).catch(() => null)
+    if (!sent?.isSent) $.ui.toast(next.text, { timeoutMs: 10_000 })
+  }
+}
+
 async function refreshUsage($: EngineInterface) {
   const [u, now] = await Promise.all([$.session.usage(), $.clock.now()])
   await showLimits($, now)
+  await alertOn($, now).catch(error => $.ui.log(`alerts: ${String(error)}`))
   await putContext($, toContext(u.context))
   await putCost($, u.cost?.usd ?? null)
   // "time left" shows whole minutes, so the clock only needs minute steps
@@ -180,12 +194,17 @@ async function refreshAll($: EngineInterface) {
   await Promise.allSettled([refreshUsage($), refreshTokens($)])
 }
 
+const LIMITS = [
+  ['5h', 'fiveHour'],
+  ['7d', 'sevenDay'],
+] as const
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'usage-band',
-      description: 'Usage band: refresh and summarize (hide / show toggles the band)',
-      argumentHint: '[hide|show]',
+      description: 'Usage band: refresh and summarize; hide or show it, turn limit alerts on or off',
+      argumentHint: '[hide|show|alerts on|alerts off]',
     })
     $.clock.every(30_000, () => void refreshUsage($))
     void refreshAll($)
@@ -200,8 +219,18 @@ export const register: Register = on => {
       await publish($, own)
     }
     await showLimits($, now)
+    await alertOn($, now).catch(error => $.ui.log(`alerts: ${String(error)}`))
     await putContext($, toContext(e.context))
     if (e.cost) await putCost($, e.cost.usd ?? null)
+
+    return next(e)
+  })
+
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      turnStart = (await $.session.usage()).cost?.usd ?? null
+      await update($, turnA, () => null)
+    }
 
     return next(e)
   })
@@ -233,6 +262,11 @@ export const register: Register = on => {
       await update($, hiddenA, () => true)
       return { text: 'Usage band hidden. /usage-band show brings it back.' }
     }
+    if (arg === 'alerts on' || arg === 'alerts off') {
+      const isOff = arg === 'alerts off'
+      await $.store.set(ALERTS_OFF, isOff)
+      return { text: isOff ? 'Limit alerts are off.' : 'Limit alerts are on: at 80% and 95% of a limit, and when it resets.' }
+    }
     if (arg === 'show') {
       await update($, hiddenA, () => false)
     }
@@ -241,29 +275,28 @@ export const register: Register = on => {
     const limits = await read($, limitsA)
     const tokens = await read($, tokensA)
     const cost = await read($, costA)
+    const turn = await read($, turnA)
     const context = await read($, contextA)
     const now = await $.clock.now()
     const parts: string[] = []
-    if (limits?.fiveHour) {
-      const v = limitView('5h', limits.fiveHour, now)
-      parts.push(`5h ${fmtPercent(v.percent)}${v.left ? ` (${v.left} left)` : ''}`)
-    }
-    if (limits?.sevenDay) {
-      const v = limitView('7d', limits.sevenDay, now)
-      parts.push(`7d ${fmtPercent(v.percent)}${v.left ? ` (${v.left} left)` : ''}`)
+    for (const [label, kind] of LIMITS) {
+      const l = limits?.[kind]
+      if (!l) continue
+      const v = limitView(kind, l, now)
+      parts.push(`${label} ${fmtPercent(v.percent)}${v.left ? ` (${v.left} left${v.full ? `, ${v.full} at this pace` : ''})` : ''}`)
     }
     if (tokens) {
       const p = tokens.isApprox ? '~' : ''
       parts.push(
-        `in ${p}${fmtCount(tokens.uncachedInput + tokens.cacheWrite)}`,
+        `in ${p}${fmtCount(tokens.uncachedInput + tokens.cacheWrite)} (${fmtCount(tokens.cacheRead)} more read from cache)`,
         `out ${p}${fmtCount(tokens.output)}`,
       )
     }
     if (context?.tokens != null) {
       const pct = contextPercent(context)
-      parts.push(`ctx ${fmtCount(context.tokens)} / ${fmtWindow(context.window)}${pct != null ? ` (${fmtPercent(pct)})` : ''}`)
+      parts.push(`context ${fmtCount(context.tokens)} / ${fmtWindow(context.window)}${pct != null ? ` (${fmtPercent(pct)})` : ''}`)
     }
-    if (cost != null) parts.push(fmtUsd(cost))
+    if (cost != null) parts.push(`${fmtUsd(cost)} at API prices${turn ? `, ${fmtUsd(turn)} of it the last turn` : ''}`)
 
     return { text: parts.length ? parts.join(' · ') : 'No usage readings yet.' }
   })
@@ -272,80 +305,69 @@ export const register: Register = on => {
     if (e.props.hasSurvey || (await read($, hiddenA))) return next(e)
 
     const limits = await read($, limitsA)
-    const band: BandInput = {
-      now: Math.max(await read($, nowA), 0) || (await $.clock.now()),
-      fiveHour: limits?.fiveHour ?? null,
-      sevenDay: limits?.sevenDay ?? null,
-      context: await read($, contextA),
-      costUsd: await read($, costA),
-      tokens: await read($, tokensA),
-    }
-    const groups = buildGroups(band)
-    if (groups.length === 0) return next(e)
+    const context = await read($, contextA)
+    const tokens = await read($, tokensA)
+    const cost = await read($, costA)
+    const turn = await read($, turnA)
+    const now = (await read($, nowA)) || (await $.clock.now())
+    if (!limits && context?.tokens == null && !tokens && cost == null) return next(e)
 
-    if (e.surface === 'desktop' || e.surface === 'vscode' || e.surface === 'mobile') {
-      const { Box, Svg } = $.ui.resolve(e)
+    // Every color is one of the theme's own names, so the band takes on whatever
+    // look a theme mod has set, and Claude Code's own colors where none is. Not
+    // 'claude': the desktop app keeps that one its brand orange under any look.
+    const { Box, Text } = $.ui.resolve(e)
+    const isTerminal = e.surface === 'terminal'
+    const FILL = { ok: 'suggestion', warn: 'warning', high: 'error' } as const
+    const bar = (percent: number) => {
+      const width = `${Math.round(Math.min(100, Math.max(percent > 0 ? 4 : 0, percent)))}%`
+      const height = isTerminal ? 1 : 0.3
       return (
-        <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={1}>
-          {groups.map((g, gi) => (
-            <Box key={`g${gi}`} flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={1}>
-              {g.map(p => (
-                <Svg key={p.alt.split(' ')[0]} source={pillSvg(p)} alt={p.alt} width={pillWidth(p)} height={24} isInteractive />
-              ))}
-            </Box>
-          ))}
+        <Box width={isTerminal ? 10 : 8} height={height} backgroundColor={isTerminal ? 'userMessageBackground' : 'promptBorder'}>
+          <Box width={width} height={height} backgroundColor={FILL[level(percent)]} />
         </Box>
       )
     }
-
-    const { Box, Text } = $.ui.resolve(e)
-    const TONE: Record<string, string> = {
-      teal: 'cyan',
-      violet: 'magenta',
-      red: 'red',
-      green: 'green',
-      blue: 'blue',
-      gold: 'yellow',
-    }
-    const LEVEL = { ok: 'green', warn: 'yellow', high: 'red' }
-
-    const lim = (['5h', '7d'] as const).flatMap(label => {
-      const l = label === '5h' ? band.fiveHour : band.sevenDay
-      if (!l) return []
-      const v = limitView(label, l, band.now)
-      const cells = 10
-      const filled = Math.round((Math.min(100, v.percent) / 100) * cells)
-      const mark = v.elapsed === null ? -1 : Math.min(cells - 1, Math.floor(v.elapsed * cells))
-      let bar = ''
-      for (let i = 0; i < cells; i++) bar += i === mark ? '│' : i < filled ? '█' : '░'
-      const tone = label === '5h' ? 'cyan' : 'magenta'
-      return [
-        <Text key={label}>
-          <Text color={tone}>{label} </Text>
-          <Text color={LEVEL[level(v.percent)]}>{bar}</Text>
-          <Text color={tone} bold> {fmtPercent(v.percent)}</Text>
-          {v.left ? <Text color={tone} dimColor> ⟲ {v.left}</Text> : null}
-        </Text>,
-      ]
-    })
-    const rest = groups
-      .flat()
-      .filter(p => p.tone !== 'teal' && p.tone !== 'violet')
-      .map(p => {
-        const glyph = p.tone === 'red' ? '↑' : p.tone === 'green' ? '↓' : p.tone === 'blue' ? '≡' : ''
-        const text = p.segments.flatMap(s => (s.kind === 'text' ? [s.text] : [])).join(' ')
-        return (
-          <Text key={p.tone} color={TONE[p.tone]}>
-            {glyph}
-            {text}
-          </Text>
-        )
-      })
+    const ctx = context?.tokens != null ? contextPercent(context) : null
+    const approx = tokens?.isApprox ? '~' : ''
 
     return (
-      <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
-        {lim}
-        {rest}
+      <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap="lg" rowGap="xs">
+        {LIMITS.map(([label, kind]) => {
+          const l = limits?.[kind]
+          if (!l) return null
+          const v = limitView(kind, l, now)
+          const tone = level(v.percent)
+          return (
+            <Box key={label} flexDirection="row" alignItems="center" columnGap="xs">
+              <Text size="footnote" dimColor>{label}</Text>
+              {bar(v.percent)}
+              <Text size="footnote" weight="semibold" tabular color={tone === 'ok' ? 'text' : FILL[tone]}>{fmtPercent(v.percent)}</Text>
+              {v.full ? (
+                <Text size="footnote" tabular color="warning">{v.full}</Text>
+              ) : v.left ? (
+                <Text size="footnote" tabular dimColor>{v.left}</Text>
+              ) : null}
+            </Box>
+          )
+        })}
+        {ctx !== null && context && (
+          <Box key="context" flexDirection="row" alignItems="center" columnGap="xs">
+            <Text size="footnote" dimColor>context</Text>
+            <Text size="footnote" weight="semibold" tabular>{fmtPercent(ctx)}</Text>
+            <Text size="footnote" tabular dimColor>of {fmtWindow(context.window)}</Text>
+          </Box>
+        )}
+        {cost != null && (
+          <Box key="cost" flexDirection="row" alignItems="center" columnGap="xs">
+            <Text size="footnote" weight="semibold" tabular>{fmtUsd(cost)}</Text>
+            {turn !== null && turn >= 0.005 && <Text size="footnote" tabular dimColor>+{fmtUsd(turn)}</Text>}
+          </Box>
+        )}
+        {tokens && (
+          <Text key="tokens" size="footnote" tabular dimColor>
+            ↑ {approx}{fmtCount(tokens.uncachedInput + tokens.cacheWrite)}  ↓ {approx}{fmtCount(tokens.output)}
+          </Text>
+        )}
       </Box>
     )
   })
