@@ -150,9 +150,12 @@ test('the band draws on every surface, with what the last turn cost', async ($, 
     // The reset time is a hover away even while the forecast has its place.
     expect(drawn.includes('Resets in 2h 0m, at ')).toBe(surface === 'desktop')
     await measure($, 40, 1.42)
-    // The accent, which a look changes; the brand color, which it can't.
+    // Colors a look changes; never the brand color, which it can't.
     const calm = JSON.stringify(await ui.find({ key: '5h' } as never))
-    expect([calm.includes('"suggestion"'), calm.includes('"claude"')]).toEqual([true, false])
+    const parts = JSON.stringify([await ui.find({ key: 'context' } as never), await ui.find({ key: 'cost' } as never)])
+
+    expect([calm.includes('"success"'), (calm + parts).includes('"claude"')]).toEqual([true, false])
+    expect(parts.includes('"suggestion"')).toBe(true)
     await measure($, 90, 1.42)
     await ui.unmount()
   }

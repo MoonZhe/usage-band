@@ -15,6 +15,8 @@ From left to right:
 
 **Hover.** In the desktop app, point at a part for the rest: when a limit resets, how many tokens are in context, what was read from cache.
 
+**Color.** Limits are green, then amber and red as they fill. Context is purple, and cost takes the theme's accent.
+
 **One row.** As the window narrows, the band leaves out the tokens, then the last turn, the times and the bars. Only a tiny window gets a second row.
 
 **Forecast.** When your average pace since the window began would use up a limit before it resets, the time left gives way to when it runs out, such as `full 3:40pm`.

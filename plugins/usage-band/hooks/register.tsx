@@ -321,7 +321,11 @@ export const register: Register = on => {
     // 'claude': the desktop app keeps that one its brand orange under any look.
     const { Box, Text } = $.ui.resolve(e)
     const isTerminal = e.surface === 'terminal'
-    const FILL = { ok: 'suggestion', warn: 'warning', high: 'error' } as const
+    // Green until a limit nears full. Context and cost have colors of their own, so
+    // the parts tell apart even under a look whose accent is gray.
+    const FILL = { ok: 'success', warn: 'warning', high: 'error' } as const
+    const CONTEXT = 'autoAccept'
+    const COST = 'suggestion'
     const bar = (percent: number) => {
       const width = `${Math.round(Math.min(100, Math.max(percent > 0 ? 4 : 0, percent)))}%`
       const height = isTerminal ? 1 : 0.3
@@ -378,7 +382,7 @@ export const register: Register = on => {
             <Box key={label} flexDirection="row" flexShrink={0} alignItems="center" columnGap="xs">
               <Text size="footnote" dimColor>{label}</Text>
               {has('bars') && bar(v.percent)}
-              <Text size="footnote" weight="semibold" tabular color={tone === 'ok' ? 'text' : FILL[tone]}>{fmtPercent(v.percent)}</Text>
+              <Text size="footnote" weight="semibold" tabular color={FILL[tone]}>{fmtPercent(v.percent)}</Text>
               {has('times') && v.full ? (
                 <Text size="footnote" tabular wrap="truncate" color="warning">{v.full}</Text>
               ) : has('times') && v.left ? (
@@ -391,13 +395,13 @@ export const register: Register = on => {
         {ctx !== null && context && (
           <Box key="context" flexDirection="row" flexShrink={0} alignItems="center" columnGap="xs">
             <Text size="footnote" dimColor>ctx</Text>
-            <Text size="footnote" weight="semibold" tabular>{fmtPercent(ctx)}</Text>
+            <Text size="footnote" weight="semibold" tabular color={CONTEXT}>{fmtPercent(ctx)}</Text>
             {card(`Context: ${fmtPercent(ctx)} full`, [`${fmtCount(context.tokens ?? 0)} of ${fmtWindow(context.window)} tokens`])}
           </Box>
         )}
         {cost != null && (
           <Box key="cost" flexDirection="row" flexShrink={0} alignItems="center" columnGap="xs">
-            <Text size="footnote" weight="semibold" tabular>{fmtUsd(cost)}</Text>
+            <Text size="footnote" weight="semibold" tabular color={COST}>{fmtUsd(cost)}</Text>
             {has('turn') && turnText !== '' && <Text size="footnote" tabular dimColor>{turnText}</Text>}
             {card(`This chat: ${fmtUsd(cost)}`, [turn !== null && turn >= 0.005 && `The last turn: ${fmtUsd(turn)}`, 'At API prices, not what a plan bills'])}
           </Box>
