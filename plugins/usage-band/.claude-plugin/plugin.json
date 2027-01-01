@@ -1,6 +1,6 @@
 {
   "name": "usage-band",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "author": { "name": "Moon" },
   "description": "Usage band above the prompt: 5h/7d limits with reset times and alerts, context, tokens, session and last-turn cost",
   "types": "./types/index.d.ts"

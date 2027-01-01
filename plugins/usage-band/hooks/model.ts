@@ -79,16 +79,22 @@ export function fullAt(kind: Kind, l: Limit, now: number): number | null {
   return at < reset - 5 * MINUTE ? Math.max(at, now) : null
 }
 
-/** When a window resets, for the row: "resets 5:20pm". Null where that isn't known. */
+/** When a window resets, for the row: "5:20pm", or "Fri 9am" past a day. Null where that isn't known. */
 export function resetLabel(l: Limit, now: number): string | null {
   const reset = resetOf(l)
-  return reset === null ? null : reset <= now ? 'resetting' : `resets ${fmtClock(reset, now)}`
+  return reset === null ? null : reset <= now ? 'resetting' : fmtClock(reset, now)
 }
 
 /** When a window resets, in words: "Resets in 2h 40m, at 5:20pm". Null where that isn't known. */
 export function resetText(l: Limit, now: number): string | null {
   const reset = resetOf(l)
   return reset === null ? null : reset <= now ? 'Resetting now' : `Resets in ${fmtLeft(reset - now)}, at ${fmtClock(reset, now)}`
+}
+
+/** When the limit runs out at this pace, in words. Null where it lasts to the reset. */
+export function paceText(kind: Kind, l: Limit, now: number): string | null {
+  const at = fullAt(kind, l, now)
+  return at === null ? null : `At this pace, full around ${fmtClock(at, now)}`
 }
 
 // ---- one row ----

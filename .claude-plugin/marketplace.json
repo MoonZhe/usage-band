@@ -7,7 +7,7 @@
       "name": "usage-band",
       "source": "./plugins/usage-band",
       "description": "Usage band above the prompt: 5h/7d limits with reset times and alerts, context, tokens, session and last-turn cost",
-      "version": "0.5.2"
+      "version": "0.5.3"
     }
   ]
 }

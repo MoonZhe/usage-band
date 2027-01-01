@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import { fitRow, fullAt, measureContext, nextAlert, resetLabel, resetText } from './model'
+import { fitRow, fullAt, measureContext, nextAlert, paceText, resetLabel, resetText } from './model'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -53,8 +53,11 @@ test('a narrowing row drops the least needed first, and wraps only at the end', 
 test('a reset is told both ways', () => {
   expect(/^Resets in 2h 0m, at \S/.test(resetText(limit(40, 2 * HOUR), NOW) ?? '')).toBe(true)
   expect(resetText({ percentUsed: 1, resetsAt: null }, NOW)).toBe(null)
-  expect(/^resets \S*\d/.test(resetLabel(limit(90, 2 * HOUR), NOW) ?? '')).toBe(true)
+  expect(/^\d{1,2}:\d\d[ap]m$/.test(resetLabel(limit(90, 2 * HOUR), NOW) ?? '')).toBe(true)
   expect([resetLabel(limit(90, -MINUTE), NOW), resetLabel({ percentUsed: 1, resetsAt: null }, NOW)]).toEqual(['resetting', null])
+  expect(/^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d{1,2}[ap]m$/.test(resetLabel(limit(90, 72 * HOUR), NOW) ?? '')).toBe(true)
+  expect(paceText('fiveHour', limit(90, 2 * HOUR), NOW)?.startsWith('At this pace, full around ')).toBe(true)
+  expect(paceText('fiveHour', limit(40, 2 * HOUR), NOW)).toBe(null)
 })
 
 test('context is measured against a compaction limit below the model window', () => {
@@ -156,11 +159,11 @@ test('the band draws on every surface, with what the last turn cost', async ($, 
     const ui = await $.ui.mount({ plugin: 'usage-band', component: 'AbovePrompt', surface, props: { hasSurvey: false } } as never)
     const drawn = JSON.stringify(await ui.find({ key: 'cost' } as never)) + JSON.stringify(await ui.find({ key: '5h' } as never))
 
-    for (const part of ['$1.42', '$0.42', '90%', 'resets ']) {
+    for (const part of ['$1.42', '$0.42', '90%', `"${resetLabel(limit(90, 2 * HOUR), NOW)}"`]) {
       expect(drawn.includes(part)).toBe(true)
     }
-    // The reset time is a hover away even while the forecast has its place.
-    expect(drawn.includes('Resets in 2h 0m, at ')).toBe(surface === 'desktop')
+    // How long that is, and the forecast, are a hover away.
+    expect([drawn.includes('Resets in 2h 0m, at '), drawn.includes('full around ')]).toEqual([surface === 'desktop', surface === 'desktop'])
     await measure($, 40, 1.42)
     // Colors a look changes; never the brand color, which it can't.
     const calm = JSON.stringify(await ui.find({ key: '5h' } as never))
@@ -181,7 +184,7 @@ test('one row at any ordinary width, and two only in a tiny window', async ($, o
     const ui = await $.ui.mount({ plugin: 'usage-band', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false }, viewport: { columns, rows: 30 } } as never)
     const drawn = JSON.stringify(await ui.find({ type: 'Box' } as never))
 
-    expect([drawn.includes(`"flexWrap":"${wrap}"`), drawn.includes('resets ')]).toEqual([true, hasTime])
+    expect([drawn.includes(`"flexWrap":"${wrap}"`), drawn.includes(`"${resetLabel(limit(90, 2 * HOUR), NOW)}"`)]).toEqual([true, hasTime])
     await ui.unmount()
   }
 })

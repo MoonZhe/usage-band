@@ -19,7 +19,7 @@ From left to right:
 
 **One row.** As the window narrows, the band leaves out the tokens, then the last turn, the times and the bars. Only a tiny window gets a second row.
 
-**Resets.** Beside each limit is when it resets, such as `resets 5:20pm`. The alerts at 80% and 95% also say when you'd run out at your pace, if that comes first.
+**Resets.** Beside each limit is the time it resets, such as `5:20pm`. Point at it in the desktop app for how long that is, and for when you'd run out at your pace if that comes first; the alerts at 80% and 95% say that too.
 
 **Alerts.** You get one notification across all your sessions at 80% and at 95% of a limit, and one when it resets after that.
 

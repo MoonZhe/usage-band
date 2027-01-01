@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { UsageContext, UsageLimit, UsageLimits, UsageTokens } from '../types'
-import { contextPercent, fitRow, fmtCount, fmtPercent, fmtUsd, fmtWindow, level, measureContext, nextAlert, resetLabel, resetText } from './model'
+import { contextPercent, fitRow, fmtCount, fmtPercent, fmtUsd, fmtWindow, level, measureContext, nextAlert, paceText, resetLabel, resetText } from './model'
 import type { Kind, Said } from './model'
 
 const limitsA = atom({ plugin: 'usage-band', key: 'limits' } as const, null)
@@ -300,7 +300,7 @@ export const register: Register = on => {
       const l = limits?.[kind]
       if (!l) continue
       const reset = resetLabel(l, now)
-      parts.push(`${label} ${fmtPercent(l.percentUsed)}${reset ? ` (${reset})` : ''}`)
+      parts.push(`${label} ${fmtPercent(l.percentUsed)}${reset ? ` (${reset === 'resetting' ? reset : `resets ${reset}`})` : ''}`)
     }
     if (tokens) {
       const p = tokens.isApprox ? '~' : ''
@@ -361,7 +361,7 @@ export const register: Register = on => {
       )
     const views = LIMITS.flatMap(([label, kind, title]) => {
       const l = limits?.[kind]
-      return l ? [{ label, title, percent: l.percentUsed, resets: resetLabel(l, now), reset: resetText(l, now) }] : []
+      return l ? [{ label, title, percent: l.percentUsed, resets: resetLabel(l, now), reset: resetText(l, now), pace: paceText(kind, l, now) }] : []
     })
     const ctx = context?.tokens != null ? contextPercent(context) : null
     const approx = tokens?.isApprox ? '~' : ''
@@ -389,7 +389,7 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="row" flexWrap={isTight ? 'wrap' : 'nowrap'} alignItems="center" columnGap={isTerminal ? GAP : 'md'}>
-        {views.map(({ label, title, percent, resets, reset }) => {
+        {views.map(({ label, title, percent, resets, reset, pace }) => {
           const tone = level(percent)
           return (
             <Box key={label} flexDirection="row" flexShrink={0} alignItems="center" columnGap="xs">
@@ -397,7 +397,7 @@ export const register: Register = on => {
               {has('bars') && bar(percent)}
               <Text size="footnote" weight="semibold" tabular color={FILL[tone]}>{fmtPercent(percent)}</Text>
               {has('times') && resets !== null && <Text size="footnote" tabular wrap="truncate" dimColor>{resets}</Text>}
-              {card(`${title}: ${fmtPercent(percent)} used`, [reset])}
+              {card(`${title}: ${fmtPercent(percent)} used`, [reset, pace])}
             </Box>
           )
         })}
